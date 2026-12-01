@@ -24,12 +24,13 @@ type Repository struct {
 	Name string `json:"name"`
 }
 type Report struct {
-	System         System       `json:"system"`
-	CheckedAt      time.Time    `json:"checked_at"`
-	Repositories   []Repository `json:"repositories"`
-	Packages       []Package    `json:"packages"`
-	Errors         []string     `json:"errors"`
-	FlatpakMissing bool         `json:"flatpak_missing"`
+	System            System       `json:"system"`
+	CheckedAt         time.Time    `json:"checked_at"`
+	Repositories      []Repository `json:"repositories"`
+	Packages          []Package    `json:"packages"`
+	Errors            []string     `json:"errors"`
+	FlatpakMissing    bool         `json:"flatpak_missing"`
+	DNFNeedsKeyImport bool         `json:"dnf_needs_key_import,omitempty"`
 }
 type Engine struct {
 	Runner           Runner
@@ -56,7 +57,8 @@ func (e *Engine) Check(ctx context.Context) Report {
 		report.Errors = append(report.Errors, err.Error())
 		return report
 	}
-	args := e.dnfArgs()
+	// Background discovery must never accept a new signing key or wait for input.
+	args := append(e.dnfArgs(), "--assumeno")
 	var repoResult Result
 	if e.System.DNF5 {
 		repoResult = e.Runner.Capture(ctx, e.System.DNF, append(args, "repo", "list", "--enabled", "--json")...)
@@ -76,14 +78,16 @@ func (e *Engine) Check(ctx context.Context) Report {
 	}
 	if repoResult.Code != 0 {
 		report.Errors = append(report.Errors, resultError("DNF repositories", repoResult).Error())
+		report.DNFNeedsKeyImport = needsKeyImport(repoResult)
 	}
 	command := []string{"--refresh", "check-upgrade", "--json"}
 	if !e.System.DNF5 {
 		command = []string{"--refresh", "check-update"}
 	}
-	result := e.Runner.Capture(ctx, e.System.DNF, append(e.dnfArgs(), command...)...)
+	result := e.Runner.Capture(ctx, e.System.DNF, append(append(e.dnfArgs(), "--assumeno"), command...)...)
 	if result.Code != 0 && result.Code != 100 {
 		report.Errors = append(report.Errors, resultError("DNF", result).Error())
+		report.DNFNeedsKeyImport = report.DNFNeedsKeyImport || needsKeyImport(result)
 	} else {
 		var pkgs []Package
 		var err error
@@ -127,6 +131,16 @@ func (e *Engine) Check(ctx context.Context) Report {
 		return a.Scope+a.Name+a.Arch < b.Scope+b.Name+b.Arch
 	})
 	return report
+}
+
+// Discovery runs under the C locale. With --assumeno, DNF can suppress the key
+// import prompt and report only a missing metadata signing key. Both forms can
+// offer an interactive refresh; other signature failures remain errors.
+func needsKeyImport(r Result) bool {
+	text := r.Out + "\n" + r.Err
+	return strings.Contains(text, "Importing OpenPGP key") ||
+		strings.Contains(text, "Importing GPG key") ||
+		(strings.Contains(text, "repomd.xml") && strings.Contains(text, "Signing key not found"))
 }
 func ParseDNF5(output string) ([]Package, error) {
 	var sections map[string][]Package

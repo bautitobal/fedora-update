@@ -53,21 +53,38 @@ class TrayIntegration(unittest.TestCase):
             terminal_args = root / 'terminal-args'
             helper = bin_dir / 'helper'
             helper.write_text('''#!/usr/bin/python3
-import json, os, pathlib, sys
+import json, os, pathlib, sys, time
 root = pathlib.Path(os.environ['FU_TEST_ROOT'])
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
 mode = (root/'mode').read_text()
 if name == 'test-terminal':
+    import fcntl
+    lock = pathlib.Path(os.environ['XDG_CACHE_HOME'])/'fedora-update'/'operation.lock'
+    with lock.open('r+') as f: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     (root/'terminal-args').write_text(json.dumps(args))
+    if mode == 'slow':
+        while (root/'mode').read_text() == 'slow': time.sleep(0.02)
 elif name == 'sudo' or (name == 'flatpak' and args[0] == 'update'):
     with (root/'commands').open('a') as f: f.write(json.dumps([name] + args) + '\\n')
 elif name == 'dnf5':
-    if 'repo' in args:
+    if 'makecache' in args:
+        print('Importing OpenPGP key 0xTEST: Fingerprint: TEST', flush=True)
+        print('Trust this test key? [y/N]: ', end='', flush=True)
+        if sys.stdin.readline().strip().lower() not in ('y', 'yes'): sys.exit(1)
+        (root/'key-approved').touch()
+        with (root/'commands').open('a') as f: f.write(json.dumps([name] + args) + '\\n')
+    elif 'repo' in args:
         print(json.dumps([{'id':'updates','name':'Fedora Updates'},{'id':'rpmfusion-free','name':'RPM Fusion'}]))
+    elif mode == 'slow':
+        (root/'check-started').touch()
+        time.sleep(30)
+        print('{}')
+    elif mode == 'key' and not (root/'key-approved').exists():
+        print('Failed to download metadata for repository test: repomd.xml GPG signature verification error: Signing key not found',file=sys.stderr);sys.exit(1)
     elif mode == 'error':
         print('test repository is offline',file=sys.stderr);sys.exit(1)
-    elif mode == 'updates':
+    elif mode in ('updates', 'key'):
         print(json.dumps({'Upgrades':[{'name':'test-package','arch':'x86_64','evr':'2-1.fc45','repository':'rpmfusion-free'}]}));sys.exit(100)
     else: print('{}')
 elif name == 'flatpak' and args[0] == 'remote-ls':
@@ -175,6 +192,16 @@ else: sys.exit(90)
                 check()
                 eventually(title_contains('Tu sistema está actualizado'))
                 self.assertEqual(initial, bytes(props()['IconPixmap'][0][2]))
+                terminal_args.unlink()
+                mode.write_text('slow')
+                check()
+                eventually((root / 'check-started').exists)
+                call('/StatusNotifierItem', SNI, 'Activate', GLib.Variant('(ii)', (0, 0)))
+                eventually(terminal_args.exists, timeout=5)
+                mode.write_text('clean')
+                time.sleep(0.3)
+                check()
+                eventually(title_contains('Tu sistema está actualizado'))
                 dbus('ReleaseName', GLib.Variant('(s)', ('org.kde.StatusNotifierWatcher',)))
                 time.sleep(0.2)
                 dbus('RequestName', GLib.Variant('(su)', ('org.kde.StatusNotifierWatcher', 4)))
@@ -213,7 +240,9 @@ else: sys.exit(90)
             try:
                 child = subprocess.Popen([BINARY, '--config', str(config), 'update'], env=env, stdin=slave, stdout=slave, stderr=slave)
                 os.close(slave)
-                os.write(master, answer.encode() + b'\n')
+                prompts = list(answer) if isinstance(answer, list) else []
+                if not prompts:
+                    os.write(master, answer.encode() + b'\n')
                 output = bytearray()
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
@@ -226,6 +255,9 @@ else: sys.exit(90)
                         if not chunk:
                             break
                         output.extend(chunk)
+                        if prompts and prompts[0][0] in output.decode():
+                            _, reply = prompts.pop(0)
+                            os.write(master, reply.encode() + b'\n')
                     elif child.poll() is not None:
                         break
                 self.assertEqual(child.wait(timeout=2), 0, output.decode())
@@ -243,6 +275,27 @@ else: sys.exit(90)
         result = subprocess.run([BINARY, '--config', str(config), 'check', '--json'], env=env, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 1)
         self.assertTrue(json.loads(result.stdout)['errors'])
+        mode.write_text('key')
+        result = subprocess.run([BINARY, '--config', str(config), 'check', '--json'], env=env, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(json.loads(result.stdout)['dnf_needs_key_import'])
+        before = len(commands.read_text().splitlines())
+        self.assertIn('cancelada', interactive('n'))
+        self.assertFalse((mode.parent / 'key-approved').exists())
+        self.assertEqual(len(commands.read_text().splitlines()), before)
+        output = interactive([
+            ('¿Refrescar los metadatos', 's'),
+            ('Trust this test key?', 'y'),
+            ('¿Actualizar ahora?', 'n'),
+        ])
+        self.assertIn('cancelada', output)
+        self.assertTrue((mode.parent / 'key-approved').exists())
+        extra = [json.loads(line) for line in commands.read_text().splitlines()[before:]]
+        self.assertEqual(len(extra), 1)
+        self.assertEqual(extra[0][0], 'dnf5')
+        self.assertEqual(extra[0][-2:], ['--refresh', 'makecache'])
+        self.assertNotIn('--assumeno', extra[0])
+        self.assertNotIn('--assumeyes', extra[0])
         mode.write_text('clean')
         result = subprocess.run([BINARY, '--config', str(config), 'check', '--json'], env=env, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0)

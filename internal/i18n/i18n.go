@@ -65,8 +65,12 @@ var catalog = map[string][2]string{
 	"flatpak_missing": {"Flatpak is not installed; skipping it.", "Flatpak no está instalado; se omite."},
 	"columns":         {"PACKAGE / REF\tVERSION\tSOURCE\tSCOPE", "PAQUETE / REF\tVERSIÓN\tORIGEN\tÁMBITO"},
 	"busy":            {"Another fedora-update operation is running.", "Ya hay otra operación de fedora-update en ejecución."},
+	"waiting_check":   {"Waiting for the current update check to finish…", "Esperando a que termine la consulta de actualizaciones…"},
+	"key_explanation": {"DNF needs approval to import a repository signing key into your metadata cache. DNF will display the fingerprint for review; signature verification remains enabled. No packages will be installed during this step.", "DNF necesita autorización para importar una clave de repositorio en tu caché de metadatos. DNF mostrará la huella para que la revises; la verificación de firmas seguirá habilitada. Este paso no instala paquetes."},
+	"key_prompt":      {"Refresh repository metadata interactively? [y/N]: ", "¿Refrescar los metadatos de los repositorios de forma interactiva? [s/N]: "},
+	"key_required":    {"A repository signing key needs approval. Open the updater to review it.", "Una clave de repositorio necesita autorización. Abrí el actualizador para revisarla."},
 	"unsupported":     {"This app requires a traditional Fedora installation with DNF. Atomic desktops (Silverblue, Kinoite, etc.) are not supported.", "Esta app requiere Fedora tradicional con DNF. Los escritorios Atomic (Silverblue, Kinoite, etc.) no están soportados."},
-	"terminal":        {"No terminal found. Configure the terminal array in config.json.", "No se encontró una terminal. Configurá el arreglo terminal en config.json."},
+	"terminal":        {"Cannot open the default terminal. Configure your desktop terminal, TERMINAL, xdg-terminals.list, or the terminal array in config.json.", "No se pudo abrir la terminal predeterminada. Configurá la terminal del escritorio, TERMINAL, xdg-terminals.list o el arreglo terminal en config.json."},
 	"root":            {"Run fedora-update as your regular user; DNF will request administrator privileges when needed.", "Ejecutá fedora-update con tu usuario habitual; DNF pedirá permisos de administrador cuando los necesite."},
 	"transaction":     {"DNF and Flatpak will show the final transaction and ask for confirmation again.", "DNF y Flatpak mostrarán la transacción final y volverán a pedir confirmación."},
 }

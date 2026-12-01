@@ -78,13 +78,33 @@ func Accepted(s string, l i18n.Locale) bool {
 	return s == "y" || s == "yes" || (l == "es" && (s == "s" || s == "si" || s == "sí"))
 }
 func (e *Engine) Update(ctx context.Context, in io.Reader, out, stderr io.Writer, l i18n.Locale) error {
-	unlock, err := Lock(e.Cache, true)
+	unlock, err := LockUpdate(ctx, e.Cache, func() { fmt.Fprintln(out, l.Text("waiting_check")) })
 	if err != nil {
-		return fmt.Errorf("%s (%w)", l.Text("busy"), err)
+		if IsBusy(err) {
+			return fmt.Errorf("%s (%w)", l.Text("busy"), err)
+		}
+		return err
 	}
 	defer unlock()
 	fmt.Fprintln(out, l.Text("checking"))
 	report := e.Check(ctx)
+	if report.DNFNeedsKeyImport {
+		PrintReport(out, report, l)
+		fmt.Fprintln(out, "\n"+l.Text("key_explanation"))
+		fmt.Fprint(out, l.Text("key_prompt"))
+		if !Accepted(ReadLine(in), l) {
+			fmt.Fprintln(out, l.Text("cancel"))
+			return nil
+		}
+		// Metadata keys belong to the user's per-repository cache. Running this
+		// as root would populate a different keyring and leave discovery broken.
+		args := append(e.dnfArgs(), "--refresh", "makecache")
+		if err := e.Runner.Interactive(ctx, in, out, stderr, e.System.DNF, args...); err != nil {
+			return fmt.Errorf("DNF metadata: %w", err)
+		}
+		fmt.Fprintln(out, l.Text("checking"))
+		report = e.Check(ctx)
+	}
 	PrintReport(out, report, l)
 	if len(report.Errors) > 0 {
 		return fmt.Errorf("%s", l.Text("partial"))

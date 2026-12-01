@@ -39,7 +39,7 @@ sudo dnf copr enable bautitobal/fedora-update
 sudo dnf install fedora-update
 ```
 
-The tray applet starts automatically when you log in. To start it immediately:
+The tray applet starts at login in desktop sessions that support XDG Autostart. Window manager sessions may need `fedora-update tray` added to their startup configuration. To start it immediately:
 
 ```sh
 fedora-update tray
@@ -95,7 +95,7 @@ fedora-update version
 
 `check` returns `0` when no updates are available, `100` when updates are available, and `1` on error, even if other sources were checked successfully. The JSON report includes system information, enabled RPM repositories, the check timestamp, packages, their scope (`rpm`, `user`, `system`, or an additional installation), and errors. The list is a preview: dependencies, replacements, and changes between the check and the update are resolved in each package manager's final transaction.
 
-`update` checks again before asking for confirmation. An empty, negative, or unrecognized response cancels the operation. If any source fails, the error must be resolved before proceeding. The application does not use `--assumeyes`, automatically remove orphaned packages, or apply updates from the tray process. An operating system lock prevents overlapping update operations; an unexpected exit does not leave a permanent lock. If a transaction fails, the error is reported and subsequent transactions are stopped.
+`update` checks again before asking for confirmation. An empty, negative, or unrecognized response cancels the operation. If a repository needs a signing key, the updater offers an interactive metadata refresh so you can review and approve the fingerprint in DNF. This refresh uses your user cache, keeps signature verification enabled, and does not install packages. The updater checks again afterward; any remaining source error must be resolved before proceeding. The application does not use `--assumeyes`, automatically remove orphaned packages, or apply updates from the tray process. Opening the updater from the tray cancels an active background check and waits for its lock to be released. Updates started separately wait for active checks to finish; a second updater is rejected. An operating system lock prevents overlapping update operations; an unexpected exit does not leave a permanent lock. If a transaction fails, the error is reported and subsequent transactions are stopped.
 
 The tray checks again after you close a terminal opened from the tray. Updates performed with other tools are reflected in the next scheduled or manual check.
 
@@ -116,7 +116,9 @@ Configuration file: `${XDG_CONFIG_HOME:-~/.config}/fedora-update/config.json`. I
 
 `timeout` limits the entire update check, never an installation transaction. `language` accepts `auto`, `es`, or `en`. Restart the tray applet after changing these settings.
 
-The application automatically detects a terminal from `xdg-terminal-exec`, Konsole, GNOME Terminal, Ptyxis, Console, foot, kitty, Alacritty, WezTerm, Xfce Terminal, MATE Terminal, and xterm. Konsole is preferred on KDE. To use a different terminal, specify its executable and the arguments that precede the command:
+With an empty `terminal` array, the application uses `$TERMINAL`, explicit XDG terminal preferences (`xdg-terminals.list` or desktop-specific variants), and the desktop's terminal settings. KDE's saved `TerminalApplication` preference is respected, including in window manager sessions that share that configuration. GNOME and MATE preferences are read through GSettings; Xfce delegates to its preferred terminal launcher. When no preference is set, KDE uses Konsole and GNOME uses an installed desktop terminal (Ptyxis, Console, or GNOME Terminal). An unconfigured window manager session reports an error rather than selecting an arbitrary terminal such as xterm.
+
+You can also set an explicit application override with the executable and arguments that precede the command:
 
 ```json
 {
@@ -130,9 +132,9 @@ The application automatically detects a terminal from `xdg-terminal-exec`, Konso
 }
 ```
 
-The argument array is executed directly without a shell. `$TERMINAL` is not interpreted, and variables and `~` are not expanded; use absolute paths where needed. Choose options that keep the terminal process waiting until the command finishes. Application messages use the catalog in `internal/i18n/i18n.go`; DNF, sudo, and Flatpak use their own installed translations.
+The argument array is executed directly without a shell. Variables and `~` in this array are not expanded; use absolute paths where needed. Choose options that keep the terminal process waiting until the command finishes. Application messages use the catalog in `internal/i18n/i18n.go`; DNF, sudo, and Flatpak use their own installed translations.
 
-Metadata and the operation lock are stored in `${XDG_CACHE_HOME:-~/.cache}/fedora-update/`. Each check refreshes DNF metadata and queries Flatpak remotes, so an Internet connection is required. Signature verification and authorization are handled by the package managers.
+Metadata and the operation lock are stored in `${XDG_CACHE_HOME:-~/.cache}/fedora-update/`. Each check refreshes DNF metadata and queries Flatpak remotes, so an Internet connection is required. Background checks are noninteractive and decline new signing-key imports; open the updater to review a key when approval is needed. Signature verification and authorization are handled by the package managers.
 
 ## Tests
 

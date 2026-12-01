@@ -268,3 +268,94 @@ func TestConfigValidation(t *testing.T) {
 		t.Fatal(c, e)
 	}
 }
+
+const keyError = "Importing OpenPGP key 0x5A278D9C:\n UserID: Test repository\n Fingerprint: TEST\nIs this ok [y/N]: Failed to download metadata: Signing key not found"
+
+const missingMetadataKeyError = `Failed to download metadata (baseurl: "https://paulcarroty.gitlab.io/vscodium-deb-rpm-repo/rpms/") for repository "dotfiles-vscodium": repomd.xml GPG signature verification error: Signing key not found`
+
+func TestCheckRecognizesMissingMetadataKeyWithoutImportPrompt(t *testing.T) {
+	for _, result := range []Result{{Code: 1, Err: missingMetadataKeyError}, {Code: 1, Out: missingMetadataKeyError}} {
+		f := &fakeRunner{results: []Result{{Out: `[]`}, result}}
+		e := engineForTest(t, f)
+		e.Config.Flatpak = false
+		r := e.Check(context.Background())
+		if !r.DNFNeedsKeyImport || len(r.Errors) != 1 {
+			t.Fatalf("missing metadata key was not recognized: %+v", r)
+		}
+	}
+}
+
+func TestCheckDeclinesKeyImports(t *testing.T) {
+	f := &fakeRunner{results: []Result{{Out: `[]`}, {Code: 1, Err: keyError}}}
+	e := engineForTest(t, f)
+	e.Config.Flatpak = false
+	r := e.Check(context.Background())
+	if !r.DNFNeedsKeyImport || len(r.Errors) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	for _, c := range f.calls {
+		if !strings.Contains(strings.Join(c.args, " "), "--assumeno") {
+			t.Fatal(c)
+		}
+	}
+}
+func TestSignatureFailureDoesNotOfferKeyImport(t *testing.T) {
+	f := &fakeRunner{results: []Result{{Out: `[]`}, {Code: 1, Err: "repomd.xml signature is invalid"}}}
+	e := engineForTest(t, f)
+	e.Config.Flatpak = false
+	if r := e.Check(context.Background()); r.DNFNeedsKeyImport || len(r.Errors) != 1 {
+		t.Fatalf("%+v", r)
+	}
+}
+func TestKeyApprovalRechecksSameUserCacheBeforeUpdating(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\n"), 0700)
+	t.Setenv("PATH", bin)
+	f := &fakeRunner{results: []Result{{Out: `[]`}, {Code: 1, Err: missingMetadataKeyError}, {Out: `[]`}, {Out: fixture, Code: 100}}}
+	e := engineForTest(t, f)
+	e.Config.Flatpak = false
+	if err := e.Update(context.Background(), strings.NewReader("y\ny\n"), io.Discard, io.Discard, "en"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.interactive) != 2 {
+		t.Fatal(f.interactive)
+	}
+	first := f.interactive[0]
+	if first.name != e.System.DNF {
+		t.Fatalf("metadata refresh must run as the user: %+v", first)
+	}
+	joined := strings.Join(first.args, " ")
+	if !strings.Contains(joined, "--setopt=cachedir="+filepath.Join(e.Cache, "dnf", "cache")) || !strings.HasSuffix(joined, "--refresh makecache") {
+		t.Fatal(first)
+	}
+	for _, forbidden := range []string{"--assumeno", "--assumeyes", "--nogpgcheck", "repo_gpgcheck=0", "gpgcheck=0"} {
+		if strings.Contains(joined, forbidden) {
+			t.Fatal(joined)
+		}
+	}
+	if !strings.Contains(strings.Join(f.interactive[1].args, " "), "upgrade --refresh") {
+		t.Fatal(f.interactive)
+	}
+}
+func TestKeyApprovalCanBeDeclined(t *testing.T) {
+	f := &fakeRunner{results: []Result{{Out: `[]`}, {Code: 1, Err: keyError}}}
+	e := engineForTest(t, f)
+	e.Config.Flatpak = false
+	if err := e.Update(context.Background(), strings.NewReader("n\n"), io.Discard, io.Discard, "en"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.interactive) != 0 {
+		t.Fatal(f.interactive)
+	}
+}
+func TestKeyRefreshFailureStopsUpdates(t *testing.T) {
+	f := &fakeRunner{fail: true, results: []Result{{Out: `[]`}, {Code: 1, Err: keyError}}}
+	e := engineForTest(t, f)
+	e.Config.Flatpak = false
+	if err := e.Update(context.Background(), strings.NewReader("y\n"), io.Discard, io.Discard, "en"); err == nil {
+		t.Fatal("metadata failure accepted")
+	}
+	if len(f.interactive) != 1 || !strings.Contains(strings.Join(f.interactive[0].args, " "), "makecache") {
+		t.Fatal(f.interactive)
+	}
+}

@@ -36,11 +36,6 @@ func notify(t *C.FuTray, message string) {
 	C.fu_tray_notify(t, s)
 }
 
-type checkResult struct {
-	report updater.Report
-	busy   bool
-}
-
 func Run(ctx context.Context, e *updater.Engine, l i18n.Locale, configPath string) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -57,23 +52,41 @@ func Run(ctx context.Context, e *updater.Engine, l i18n.Locale, configPath strin
 		C.free(unsafe.Pointer(s))
 	}
 	setTitle(t, l.Text("checking"), false)
-	results := make(chan checkResult, 1)
+	var results <-chan checkResult
+	var current *checkJob
+	defer func() {
+		if current != nil {
+			current.cancel()
+		}
+	}()
 	closed := make(chan error, 1)
-	checking, terminalOpen := false, false
+	terminalOpen, pendingOpen := false, false
 	requestCheck := func() {
-		if checking || terminalOpen {
+		if current != nil || terminalOpen || pendingOpen {
 			return
 		}
-		checking = true
-		go func() {
-			unlock, err := updater.Lock(e.Cache, false)
-			if err != nil {
-				results <- checkResult{busy: true}
-				return
-			}
-			defer unlock()
-			results <- checkResult{report: e.Check(ctx)}
-		}()
+		current = startCheck(ctx, e)
+		results = current.done
+	}
+	openTerminal := func() {
+		binary, err := os.Executable()
+		if err != nil {
+			notify(t, err.Error())
+			return
+		}
+		cmd, err := desktop.Terminal(e.Config.Terminal, binary, "--config", configPath, "update", "--hold")
+		if err != nil {
+			notify(t, l.Text("terminal"))
+			log.Print(err)
+			return
+		}
+		cmd.Stderr = os.Stderr
+		if err = cmd.Start(); err != nil {
+			notify(t, err.Error())
+			return
+		}
+		terminalOpen = true
+		go func() { closed <- cmd.Wait() }()
 	}
 	requestCheck()
 	interval, _ := time.ParseDuration(e.Config.Interval)
@@ -95,10 +108,24 @@ func Run(ctx context.Context, e *updater.Engine, l i18n.Locale, configPath strin
 		case <-timer.C:
 			requestCheck()
 		case result := <-results:
-			checking = false
-			if result.busy {
-				observedUpdate = true
-				setTitle(t, l.Text("busy"), attention)
+			current.cancel()
+			current, results = nil, nil
+			if ctx.Err() != nil {
+				return nil
+			}
+			if pendingOpen {
+				pendingOpen = false
+				openTerminal()
+				continue
+			}
+			if result.err != nil {
+				if updater.IsBusy(result.err) {
+					observedUpdate = true
+					setTitle(t, l.Text("busy"), attention)
+				} else {
+					log.Print(result.err)
+					setTitle(t, l.Text("failed"), attention)
+				}
 				continue
 			}
 			r := result.report
@@ -116,6 +143,9 @@ func Run(ctx context.Context, e *updater.Engine, l i18n.Locale, configPath strin
 				for _, err := range r.Errors {
 					log.Print(err)
 				}
+			}
+			if r.DNFNeedsKeyImport {
+				title = l.Text("key_required")
 			}
 			setTitle(t, title, attention)
 			fingerprint := fmt.Sprint(r.Packages, r.Errors)
@@ -147,27 +177,16 @@ func Run(ctx context.Context, e *updater.Engine, l i18n.Locale, configPath strin
 			}
 			switch action {
 			case 1:
-				if terminalOpen {
+				if terminalOpen || pendingOpen {
 					continue
 				}
-				binary, err := os.Executable()
-				if err != nil {
-					notify(t, err.Error())
-					continue
+				if current != nil {
+					pendingOpen = true
+					current.cancel()
+					setTitle(t, l.Text("waiting_check"), attention)
+				} else {
+					openTerminal()
 				}
-				cmd, err := desktop.Terminal(e.Config.Terminal, binary, "--config", configPath, "update", "--hold")
-				if err != nil {
-					notify(t, l.Text("terminal"))
-					log.Print(err)
-					continue
-				}
-				cmd.Stderr = os.Stderr
-				if err = cmd.Start(); err != nil {
-					notify(t, err.Error())
-					continue
-				}
-				terminalOpen = true
-				go func() { closed <- cmd.Wait() }()
 			case 2:
 				requestCheck()
 			case 3:

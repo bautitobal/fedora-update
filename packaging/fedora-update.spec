@@ -1,6 +1,6 @@
 Name:           fedora-update
 Version:        0.1.0
-Release:        1%{?dist}
+Release:        3%{?dist}
 Summary:        Interactive DNF and Flatpak updater with a system tray applet
 License:        MIT
 URL:            https://github.com/bautitobal/fedora-update
@@ -59,5 +59,13 @@ desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/fedora-update.des
 %config(noreplace) %{_sysconfdir}/xdg/autostart/fedora-update.desktop
 
 %changelog
+* Tue Dec 01 2026 bautitobal <bautitobal11@gmail.com> - 0.1.0-3
+- Recognize missing metadata signing keys when DNF suppresses the import prompt.
+
+* Tue Dec 01 2026 bautitobal <bautitobal11@gmail.com> - 0.1.0-2
+- Cancel tray checks before opening the updater and wait for discovery locks.
+- Allow interactive approval of repository metadata keys in the user cache.
+- Respect configured terminal preferences instead of an arbitrary fallback.
+
 * Tue Dec 01 2026 bautitobal <bautitobal11@gmail.com> - 0.1.0-1
 - Initial release.

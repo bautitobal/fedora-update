@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 type Result struct {
@@ -23,6 +24,9 @@ type ExecRunner struct{}
 
 func (ExecRunner) Capture(ctx context.Context, name string, args ...string) Result {
 	cmd := exec.CommandContext(ctx, name, args...)
+	// Do not wait indefinitely for output pipes inherited by subprocesses after
+	// cancelling a background check to open the interactive updater.
+	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = machineEnv()
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
@@ -50,11 +54,11 @@ func (ExecRunner) Interactive(ctx context.Context, in io.Reader, out, stderr io.
 func machineEnv() []string {
 	var env []string
 	for _, v := range os.Environ() {
-		if !strings.HasPrefix(v, "LC_ALL=") && !strings.HasPrefix(v, "LANGUAGE=") && !strings.HasPrefix(v, "LANG=") {
+		if !strings.HasPrefix(v, "LC_ALL=") && !strings.HasPrefix(v, "LANGUAGE=") && !strings.HasPrefix(v, "LANG=") && !strings.HasPrefix(v, "DNF5_FORCE_INTERACTIVE=") {
 			env = append(env, v)
 		}
 	}
-	return append(env, "LC_ALL=C", "LANG=C", "LANGUAGE=C")
+	return append(env, "LC_ALL=C", "LANG=C", "LANGUAGE=C", "DNF5_FORCE_INTERACTIVE=0")
 }
 func resultError(name string, r Result) error {
 	return fmt.Errorf("%s (exit %d): %s", name, r.Code, strings.TrimSpace(r.Err))
