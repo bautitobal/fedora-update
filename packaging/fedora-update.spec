@@ -1,6 +1,6 @@
 Name:           fedora-update
 Version:        0.1.0
-Release:        3%{?dist}
+Release:        4%{?dist}
 Summary:        Interactive DNF and Flatpak updater with a system tray applet
 License:        MIT
 URL:            https://github.com/bautitobal/fedora-update
@@ -10,6 +10,7 @@ BuildRequires:  golang >= 1.23
 BuildRequires:  gcc
 BuildRequires:  make
 BuildRequires:  pkgconfig(gio-2.0)
+BuildRequires:  pkgconfig(gio-unix-2.0)
 BuildRequires:  desktop-file-utils
 Requires:       dnf5
 Requires:       sudo
@@ -59,6 +60,10 @@ desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/fedora-update.des
 %config(noreplace) %{_sysconfdir}/xdg/autostart/fedora-update.desktop
 
 %changelog
+* Tue Dec 01 2026 bautitobal <bautitobal11@gmail.com> - 0.1.0-4
+- Flush pending D-Bus replies before exiting the tray applet.
+- Test menu shutdown over pipe-based D-Bus peer connections.
+
 * Tue Dec 01 2026 bautitobal <bautitobal11@gmail.com> - 0.1.0-3
 - Recognize missing metadata signing keys when DNF suppresses the import prompt.
 

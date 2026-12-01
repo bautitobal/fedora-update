@@ -207,7 +207,19 @@ void fu_tray_free(FuTray *t) {
     if (t->watch_id) g_bus_unwatch_name(t->watch_id);
     if (t->item_id) g_dbus_connection_unregister_object(t->bus, t->item_id);
     if (t->menu_id) g_dbus_connection_unregister_object(t->bus, t->menu_id);
-    if (t->bus) g_object_unref(t->bus);
+    if (t->bus) {
+        // Method replies are queued by GIO. In particular, Quit can make Go
+        // return from Run and call os.Exit before the I/O worker sends the
+        // Event/EventGroup reply. Drain outgoing messages before releasing
+        // the connection so clients do not receive NoReply on a clean exit.
+        GError *error = NULL;
+        if (!g_dbus_connection_is_closed(t->bus) &&
+            !g_dbus_connection_flush_sync(t->bus, NULL, &error)) {
+            g_printerr("D-Bus shutdown: %s\n", error->message);
+            g_error_free(error);
+        }
+        g_object_unref(t->bus);
+    }
     if (t->item_info) g_dbus_node_info_unref(t->item_info);
     if (t->menu_info) g_dbus_node_info_unref(t->menu_info);
     if (t->icon) g_bytes_unref(t->icon);

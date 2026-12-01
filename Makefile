@@ -18,6 +18,9 @@ check: test
 	mkdir -p build
 	$(CC) tests/bridge_smoke.c $$(pkg-config --cflags --libs gio-2.0) -o build/bridge-smoke
 	G_DEBUG=fatal-warnings ./build/bridge-smoke
+	$(CC) tests/tray_shutdown.c $$(pkg-config --cflags --libs gio-unix-2.0) -o build/tray-shutdown
+	G_DEBUG=fatal-warnings ./build/tray-shutdown
+	G_DEBUG=fatal-warnings ./build/tray-shutdown group
 
 install: build
 	install -Dm755 $(BINARY) "$(DESTDIR)$(PREFIX)/bin/fedora-update"
