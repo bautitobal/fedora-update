@@ -1,0 +1,13 @@
+name: Check
+on: [push, pull_request]
+jobs:
+  fedora:
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - run: dnf install -y git golang gcc glib2-devel pkgconf-pkg-config make dbus-daemon python3-gobject-base shadow-utils util-linux
+      - uses: actions/checkout@v4
+      - run: make check
+      - run: go test -buildvcs=false -race ./...
+      - run: make build
+      - run: useradd --create-home tester && runuser -u tester -- dbus-run-session -- python3 tests/tray_smoke.py build/fedora-update

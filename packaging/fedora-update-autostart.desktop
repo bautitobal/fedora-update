@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Fedora Update
+Comment=Check for updates in the system tray
+Comment[es]=Buscar actualizaciones desde la bandeja del sistema
+Exec=fedora-update tray
+Icon=fedora-update
+Terminal=false
+X-GNOME-Autostart-enabled=true

@@ -1,0 +1,4 @@
+/build/
+*.rpm
+*.tar.gz
+*/COPR.md

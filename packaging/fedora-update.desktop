@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Fedora Update
+GenericName=System updater
+GenericName[es]=Actualizador del sistema
+Comment=Review and install DNF and Flatpak updates
+Comment[es]=Revisar e instalar actualizaciones de DNF y Flatpak
+Exec=fedora-update open
+Icon=fedora-update
+Terminal=false
+Categories=System;PackageManager;
+Keywords=updates;dnf;flatpak;fedora;
+StartupNotify=false

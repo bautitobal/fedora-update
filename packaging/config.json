@@ -1,0 +1,8 @@
+{
+  "interval": "1h",
+  "timeout": "5m",
+  "language": "auto",
+  "terminal": [],
+  "flatpak": true,
+  "notifications": true
+}
