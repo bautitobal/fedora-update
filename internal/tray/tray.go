@@ -24,7 +24,7 @@ import (
 	"github.com/bautitobal/fedora-update/internal/updater"
 )
 
-func setTitle(t *C.FuTray, title string, attention bool) {
+func setState(t *C.FuTray, title string, attention bool) {
 	s := C.CString(title)
 	defer C.free(unsafe.Pointer(s))
 	icon := iconARGB(attention)
@@ -51,7 +51,7 @@ func Run(ctx context.Context, e *updater.Engine, l i18n.Locale, configPath strin
 	for _, s := range labels {
 		C.free(unsafe.Pointer(s))
 	}
-	setTitle(t, l.Text("checking"), false)
+	setState(t, l.Text("checking"), false)
 	var results <-chan checkResult
 	var current *checkJob
 	defer func() {
@@ -61,10 +61,13 @@ func Run(ctx context.Context, e *updater.Engine, l i18n.Locale, configPath strin
 	}()
 	closed := make(chan error, 1)
 	terminalOpen, pendingOpen := false, false
+	checkAgain := false
 	requestCheck := func() {
-		if current != nil || terminalOpen || pendingOpen {
+		if current != nil || pendingOpen {
+			checkAgain = true
 			return
 		}
+		checkAgain = false
 		current = startCheck(ctx, e)
 		results = current.done
 	}
@@ -88,6 +91,7 @@ func Run(ctx context.Context, e *updater.Engine, l i18n.Locale, configPath strin
 		terminalOpen = true
 		go func() { closed <- cmd.Wait() }()
 	}
+	lastCompletion := updater.CompletionToken(e.Cache)
 	requestCheck()
 	interval, _ := time.ParseDuration(e.Config.Interval)
 	timer := time.NewTicker(interval)
@@ -96,7 +100,7 @@ func Run(ctx context.Context, e *updater.Engine, l i18n.Locale, configPath strin
 	defer poll.Stop()
 	// Poll the lock as well, so updates started directly from a terminal refresh
 	// the icon when the transaction finishes.
-	refresh := time.NewTicker(5 * time.Second)
+	refresh := time.NewTicker(time.Second)
 	defer refresh.Stop()
 	observedUpdate := false
 	lastFingerprint := ""
@@ -115,27 +119,36 @@ func Run(ctx context.Context, e *updater.Engine, l i18n.Locale, configPath strin
 			}
 			if pendingOpen {
 				pendingOpen = false
+				checkAgain = false
 				openTerminal()
 				continue
 			}
 			if result.err != nil {
 				if updater.IsBusy(result.err) {
 					observedUpdate = true
-					setTitle(t, l.Text("busy"), attention)
+					setState(t, l.Text("busy"), attention)
 				} else {
 					log.Print(result.err)
-					setTitle(t, l.Text("failed"), attention)
+					setState(t, l.Text("failed"), attention)
+				}
+				if checkAgain {
+					requestCheck()
 				}
 				continue
 			}
 			r := result.report
 			title := l.Text("current")
-			attention = len(r.Packages) > 0
-			if attention {
+			hasUpdates := len(r.Packages) > 0
+			// A failed recheck cannot confirm that previously pending updates
+			// disappeared. Clear the arrow only after a complete, clean check.
+			if len(r.Errors) == 0 || hasUpdates {
+				attention = hasUpdates
+			}
+			if hasUpdates {
 				title = l.Text("available", len(r.Packages))
 			}
 			if len(r.Errors) > 0 {
-				if attention {
+				if hasUpdates {
 					title += " · " + l.Text("failed")
 				} else {
 					title = l.Text("failed")
@@ -147,12 +160,15 @@ func Run(ctx context.Context, e *updater.Engine, l i18n.Locale, configPath strin
 			if r.DNFNeedsKeyImport {
 				title = l.Text("key_required")
 			}
-			setTitle(t, title, attention)
+			setState(t, title, attention)
 			fingerprint := fmt.Sprint(r.Packages, r.Errors)
 			if e.Config.Notifications && (attention || len(r.Errors) > 0) && fingerprint != lastFingerprint {
 				notify(t, title)
 			}
 			lastFingerprint = fingerprint
+			if checkAgain {
+				requestCheck()
+			}
 		case err := <-closed:
 			terminalOpen = false
 			if err != nil {
@@ -160,14 +176,22 @@ func Run(ctx context.Context, e *updater.Engine, l i18n.Locale, configPath strin
 			}
 			requestCheck()
 		case <-refresh.C:
+			completion := updater.CompletionToken(e.Cache)
+			needsRefresh := completion != lastCompletion
+			lastCompletion = completion
 			unlock, err := updater.Lock(e.Cache, false)
 			if err != nil {
-				observedUpdate = true
+				if updater.IsBusy(err) {
+					observedUpdate = true
+				}
 				continue
 			}
 			unlock()
 			if observedUpdate {
 				observedUpdate = false
+				needsRefresh = true
+			}
+			if needsRefresh {
 				requestCheck()
 			}
 		case <-poll.C:
@@ -183,7 +207,7 @@ func Run(ctx context.Context, e *updater.Engine, l i18n.Locale, configPath strin
 				if current != nil {
 					pendingOpen = true
 					current.cancel()
-					setTitle(t, l.Text("waiting_check"), attention)
+					setState(t, l.Text("waiting_check"), attention)
 				} else {
 					openTerminal()
 				}

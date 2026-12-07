@@ -85,7 +85,12 @@ func (e *Engine) Update(ctx context.Context, in io.Reader, out, stderr io.Writer
 		}
 		return err
 	}
-	defer unlock()
+	defer func() {
+		unlock()
+		if err := recordCompletion(e.Cache); err != nil {
+			fmt.Fprintln(stderr, l.Text("refresh_failed"), err)
+		}
+	}()
 	fmt.Fprintln(out, l.Text("checking"))
 	report := e.Check(ctx)
 	if report.DNFNeedsKeyImport {

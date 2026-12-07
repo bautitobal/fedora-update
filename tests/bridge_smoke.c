@@ -11,7 +11,7 @@ int main(void) {
     g_assert_no_error(error); g_assert_nonnull(menu);
     FuTray *t = g_new0(FuTray, 1);
     g_queue_init(&t->actions);
-    t->title = g_strdup("3 actualizaciones disponibles");
+    t->state = g_strdup("3 actualizaciones disponibles");
     for (int i=0; i<3; i++) t->labels[i] = g_strdup("acción");
     unsigned char pixels[64*64*4] = {0};
     t->icon = g_bytes_new(pixels, sizeof(pixels));
@@ -29,6 +29,15 @@ int main(void) {
         g_assert_true(g_variant_is_of_type(value,G_VARIANT_TYPE(info->signature)));
         g_variant_unref(value);
     }
+    GVariant *title = g_variant_ref_sink(property(NULL,NULL,NULL,SNI,"Title",&error,t));
+    g_assert_cmpstr(g_variant_get_string(title,NULL),==,"fedora-update");
+    GVariant *tooltip = g_variant_ref_sink(property(NULL,NULL,NULL,SNI,"ToolTip",&error,t));
+    GVariant *heading = g_variant_get_child_value(tooltip,2);
+    GVariant *body = g_variant_get_child_value(tooltip,3);
+    g_assert_cmpstr(g_variant_get_string(heading,NULL),==,"fedora-update");
+    g_assert_cmpstr(g_variant_get_string(body,NULL),==,t->state);
+    g_assert_cmpstr(g_variant_get_string(title,NULL),!=,g_variant_get_string(body,NULL));
+    g_variant_unref(body); g_variant_unref(heading); g_variant_unref(tooltip); g_variant_unref(title);
     GVariant *tree = g_variant_ref_sink(layout(t,0,-1));
     g_assert_true(g_variant_is_of_type(tree,G_VARIANT_TYPE("(ia{sv}av)")));
     GVariant *children = g_variant_get_child_value(tree,2);

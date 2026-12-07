@@ -40,14 +40,26 @@ static void serve_quit(int input, int output) {
     FuTray *t = g_new0(FuTray, 1);
     g_queue_init(&t->actions);
     t->bus = connect_peer(pipe_stream(input, output), TRUE);
+    t->item_info = g_dbus_node_info_new_for_xml(item_xml, &error);
+    g_assert_no_error(error);
+    t->item_id = g_dbus_connection_register_object(t->bus, "/StatusNotifierItem", t->item_info->interfaces[0], &vtable, t, NULL, &error);
+    g_assert_no_error(error);
+    g_assert_cmpuint(t->item_id, !=, 0);
     t->menu_info = g_dbus_node_info_new_for_xml(menu_xml, &error);
     g_assert_no_error(error);
     t->menu_id = g_dbus_connection_register_object(t->bus, "/MenuBar", t->menu_info->interfaces[0], &vtable, t, NULL, &error);
     g_assert_no_error(error);
     g_assert_cmpuint(t->menu_id, !=, 0);
+    unsigned char pixels[64*64*4];
+    memset(pixels, 0x11, sizeof(pixels));
+    fu_tray_update(t, "pending", pixels, sizeof(pixels));
     g_dbus_connection_start_message_processing(t->bus);
-    for (int i = 0; i < 500; i++) {
-        if (fu_tray_poll(t) == 3) {
+    for (int i = 0; i < 3000; i++) {
+        int action = fu_tray_poll(t);
+        if (action == 2) {
+            memset(pixels, 0x22, sizeof(pixels));
+            fu_tray_update(t, "ready", pixels, sizeof(pixels));
+        } else if (action == 3) {
             fu_tray_free(t);
             // Mirror main's os.Exit: queued I/O gets no extra grace period.
             _exit(0);
@@ -55,6 +67,47 @@ static void serve_quit(int input, int output) {
         g_usleep(1000);
     }
     _exit(2);
+}
+
+static void verify_state(GVariant *properties, const char *expected, unsigned char pixel) {
+    GVariant *title = g_variant_lookup_value(properties, "Title", G_VARIANT_TYPE_STRING);
+    g_assert_nonnull(title);
+    g_assert_cmpstr(g_variant_get_string(title,NULL),==,"fedora-update");
+    GVariant *tooltip = g_variant_lookup_value(properties, "ToolTip", G_VARIANT_TYPE("(sa(iiay)ss)"));
+    g_assert_nonnull(tooltip);
+    GVariant *heading = g_variant_get_child_value(tooltip,2);
+    GVariant *body = g_variant_get_child_value(tooltip,3);
+    g_assert_cmpstr(g_variant_get_string(heading,NULL),==,"fedora-update");
+    g_assert_cmpstr(g_variant_get_string(body,NULL),==,expected);
+    GVariant *icons = g_variant_lookup_value(properties, "IconPixmap", G_VARIANT_TYPE("a(iiay)"));
+    g_assert_nonnull(icons);
+    GVariant *icon = g_variant_get_child_value(icons,0);
+    GVariant *bytes = g_variant_get_child_value(icon,2);
+    gsize count;
+    const unsigned char *data = g_variant_get_fixed_array(bytes,&count,1);
+    g_assert_cmpuint(count,==,64*64*4);
+    g_assert_cmpuint(data[0],==,pixel);
+    g_variant_unref(bytes); g_variant_unref(icon); g_variant_unref(icons);
+    g_variant_unref(body); g_variant_unref(heading); g_variant_unref(tooltip); g_variant_unref(title);
+}
+static void state_changed(GDBusConnection *connection, const char *sender, const char *path,
+                          const char *interface, const char *signal, GVariant *params, gpointer data) {
+    const char *changed_interface;
+    GVariant *properties, *invalidated;
+    g_variant_get(params,"(&s@a{sv}@as)",&changed_interface,&properties,&invalidated);
+    if (!strcmp(changed_interface,SNI)) {
+        // The initial signal may still be queued when we subscribe.
+        GVariant *tooltip = g_variant_lookup_value(properties,"ToolTip",NULL);
+        if (tooltip) {
+            GVariant *body = g_variant_get_child_value(tooltip,3);
+            if (!strcmp(g_variant_get_string(body,NULL),"ready")) {
+                verify_state(properties,"ready",0x22);
+                *(gboolean *)data = TRUE;
+            }
+            g_variant_unref(body); g_variant_unref(tooltip);
+        }
+    }
+    g_variant_unref(properties); g_variant_unref(invalidated);
 }
 int main(int argc, char **argv) {
     int requests[2], replies[2];
@@ -68,6 +121,28 @@ int main(int argc, char **argv) {
     }
     close(requests[0]); close(replies[1]);
     GDBusConnection *client = connect_peer(pipe_stream(replies[0], requests[1]), FALSE);
+    GError *error = NULL;
+    GVariant *properties_reply = g_dbus_connection_call_sync(client,NULL,"/StatusNotifierItem",
+        "org.freedesktop.DBus.Properties","GetAll",g_variant_new("(s)",SNI),
+        G_VARIANT_TYPE("(a{sv})"),G_DBUS_CALL_FLAGS_NONE,3000,NULL,&error);
+    g_assert_no_error(error); g_assert_nonnull(properties_reply);
+    GVariant *properties = g_variant_get_child_value(properties_reply,0);
+    verify_state(properties,"pending",0x11);
+    g_variant_unref(properties); g_variant_unref(properties_reply);
+    gboolean updated = FALSE;
+    guint subscription = g_dbus_connection_signal_subscribe(client,NULL,
+        "org.freedesktop.DBus.Properties","PropertiesChanged","/StatusNotifierItem",NULL,
+        G_DBUS_SIGNAL_FLAGS_NONE,state_changed,&updated,NULL);
+    GVariant *checked = g_dbus_connection_call_sync(client,NULL,"/MenuBar",MENU,"Event",
+        g_variant_new("(isvu)",2,"clicked",g_variant_new_int32(0),0),
+        G_VARIANT_TYPE("()"),G_DBUS_CALL_FLAGS_NONE,3000,NULL,&error);
+    g_assert_no_error(error); g_assert_nonnull(checked); g_variant_unref(checked);
+    for (int i=0; i<2000 && !updated; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL,FALSE);
+        if (!updated) g_usleep(1000);
+    }
+    g_assert_true(updated);
+    g_dbus_connection_signal_unsubscribe(client,subscription);
     gboolean group = argc > 1 && !strcmp(argv[1], "group");
     GVariant *params;
     if (group) {
@@ -78,7 +153,6 @@ int main(int argc, char **argv) {
     } else {
         params = g_variant_new("(isvu)", 3, "clicked", g_variant_new_int32(0), 0);
     }
-    GError *error = NULL;
     GVariant *reply = g_dbus_connection_call_sync(client, NULL, "/MenuBar", MENU,
         group ? "EventGroup" : "Event", params,
         G_VARIANT_TYPE(group ? "(ai)" : "()"), G_DBUS_CALL_FLAGS_NONE, 3000, NULL, &error);

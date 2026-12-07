@@ -97,7 +97,7 @@ fedora-update version
 
 `update` checks again before asking for confirmation. An empty, negative, or unrecognized response cancels the operation. If a repository needs a signing key, the updater offers an interactive metadata refresh so you can review and approve the fingerprint in DNF. This refresh uses your user cache, keeps signature verification enabled, and does not install packages. The updater checks again afterward; any remaining source error must be resolved before proceeding. The application does not use `--assumeyes`, automatically remove orphaned packages, or apply updates from the tray process. Opening the updater from the tray cancels an active background check and waits for its lock to be released. Updates started separately wait for active checks to finish; a second updater is rejected. An operating system lock prevents overlapping update operations; an unexpected exit does not leave a permanent lock. If a transaction fails, the error is reported and subsequent transactions are stopped.
 
-The tray checks again after you close a terminal opened from the tray. Updates performed with other tools are reflected in the next scheduled or manual check.
+The tray checks again when a fedora-update operation finishes, even if the terminal is still waiting for Enter. It switches back to the normal icon once the check confirms that no updates remain. If updates remain or the operation fails, the result of the new check is displayed instead. Updates performed with other tools are reflected in the next scheduled or manual check.
 
 ## Configuration
 

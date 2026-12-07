@@ -10,7 +10,7 @@ struct FuTray {
     GDBusNodeInfo *item_info, *menu_info;
     guint item_id, menu_id, watch_id;
     GQueue actions;
-    char *title;
+    char *state;
     char *labels[3];
     GBytes *icon;
 };
@@ -81,14 +81,14 @@ static GVariant *property(GDBusConnection *c, const char *sender, const char *pa
     }
     if (!strcmp(name, "Category")) return g_variant_new_string("SystemServices");
     if (!strcmp(name, "Id")) return g_variant_new_string("fedora-update");
-    if (!strcmp(name, "Title")) return g_variant_new_string(t->title);
+    if (!strcmp(name, "Title")) return g_variant_new_string("fedora-update");
     if (!strcmp(name, "Status")) return g_variant_new_string("Active");
     if (!strcmp(name, "WindowId")) return g_variant_new_uint32(0);
     if (!strcmp(name, "ItemIsMenu")) return g_variant_new_boolean(FALSE);
     if (!strcmp(name, "Menu")) return g_variant_new_object_path("/MenuBar");
     if (!strcmp(name, "IconPixmap") || !strcmp(name, "AttentionIconPixmap")) return pixmap(t, FALSE);
     if (!strcmp(name, "OverlayIconPixmap")) return pixmap(t, TRUE);
-    if (!strcmp(name, "ToolTip")) return g_variant_new("(s@a(iiay)ss)", "", pixmap(t, TRUE), "fedora-update", t->title);
+    if (!strcmp(name, "ToolTip")) return g_variant_new("(s@a(iiay)ss)", "", pixmap(t, TRUE), "fedora-update", t->state);
     return g_variant_new_string("");
 }
 
@@ -179,7 +179,7 @@ static void watcher_appeared(GDBusConnection *c, const char *name, const char *o
 FuTray *fu_tray_new(char **message) {
     GError *err = NULL;
     FuTray *t = g_new0(FuTray, 1); g_queue_init(&t->actions);
-    t->title = g_strdup("fedora-update");
+    t->state = g_strdup("fedora-update");
     for (int i = 0; i < 3; i++) t->labels[i] = g_strdup("");
     t->bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err);
     if (!t->bus) goto fail;
@@ -223,7 +223,7 @@ void fu_tray_free(FuTray *t) {
     if (t->item_info) g_dbus_node_info_unref(t->item_info);
     if (t->menu_info) g_dbus_node_info_unref(t->menu_info);
     if (t->icon) g_bytes_unref(t->icon);
-    g_free(t->title); for (int i=0; i<3; i++) g_free(t->labels[i]);
+    g_free(t->state); for (int i=0; i<3; i++) g_free(t->labels[i]);
     g_queue_clear(&t->actions); g_free(t);
 }
 void fu_tray_labels(FuTray *t, const char *open, const char *check, const char *quit) {
@@ -231,14 +231,14 @@ void fu_tray_labels(FuTray *t, const char *open, const char *check, const char *
     for (int i=0; i<3; i++) { g_free(t->labels[i]); t->labels[i] = g_strdup(labels[i]); }
 }
 void fu_tray_update(FuTray *t, const char *title, const unsigned char *icon, int size) {
-    g_free(t->title); t->title = g_strdup(title);
+    g_free(t->state); t->state = g_strdup(title);
     if (t->icon) g_bytes_unref(t->icon);
     t->icon = g_bytes_new(icon, size);
     const char *signals[] = {"NewIcon", "NewToolTip", "NewTitle"};
     for (int i=0; i<3; i++) g_dbus_connection_emit_signal(t->bus, NULL, "/StatusNotifierItem", SNI, signals[i], NULL, NULL);
     GVariantBuilder changed;
     g_variant_builder_init(&changed, G_VARIANT_TYPE("a{sv}"));
-    g_variant_builder_add(&changed,"{sv}","Title",g_variant_new_string(title));
+    g_variant_builder_add(&changed,"{sv}","Title",g_variant_new_string("fedora-update"));
     g_variant_builder_add(&changed,"{sv}","IconPixmap",pixmap(t,FALSE));
     g_variant_builder_add(&changed,"{sv}","ToolTip",g_variant_new("(s@a(iiay)ss)","",pixmap(t,TRUE),"fedora-update",title));
     g_dbus_connection_emit_signal(t->bus,NULL,"/StatusNotifierItem","org.freedesktop.DBus.Properties","PropertiesChanged",

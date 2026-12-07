@@ -1,6 +1,6 @@
 Name:           fedora-update
 Version:        0.1.0
-Release:        4%{?dist}
+Release:        5%{?dist}
 Summary:        Interactive DNF and Flatpak updater with a system tray applet
 License:        MIT
 URL:            https://github.com/bautitobal/fedora-update
@@ -60,6 +60,10 @@ desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/fedora-update.des
 %config(noreplace) %{_sysconfdir}/xdg/autostart/fedora-update.desktop
 
 %changelog
+* Mon Dec 07 2026 bautitobal <bautitobal11@gmail.com> - 0.1.0-5
+- Keep the tray application title separate from the update status.
+- Refresh tray status when updates finish, even while the terminal stays open.
+
 * Tue Dec 01 2026 bautitobal <bautitobal11@gmail.com> - 0.1.0-4
 - Flush pending D-Bus replies before exiting the tray applet.
 - Test menu shutdown over pipe-based D-Bus peer connections.

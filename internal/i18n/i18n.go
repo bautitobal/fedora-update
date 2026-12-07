@@ -48,6 +48,7 @@ func (l Locale) Text(key string, args ...any) string {
 }
 
 var catalog = map[string][2]string{
+	"refresh_failed":  {"Could not notify the tray to refresh:", "No se pudo avisar a la bandeja que actualice su estado:"},
 	"checking":        {"Checking for updates…", "Buscando actualizaciones…"},
 	"available":       {"%d updates available", "%d actualizaciones disponibles"},
 	"current":         {"Your system is up to date", "Tu sistema está actualizado"},
